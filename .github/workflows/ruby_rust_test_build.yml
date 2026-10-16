@@ -38,6 +38,7 @@ jobs:
 
           - x86_64-linux-musl
           - aarch64-linux-musl
+          - arm-linux-musl
 
           - x86_64-darwin
           - arm64-darwin
@@ -52,6 +53,8 @@ jobs:
             platform: x86_64-linux-musl
           - include_musl: false
             platform: aarch64-linux-musl
+          - include_musl: false
+            platform: arm-linux-musl
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
