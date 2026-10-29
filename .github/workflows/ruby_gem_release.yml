@@ -135,8 +135,12 @@ jobs:
             gh release create "v${{ steps.version-label.outputs.version }}" --title "v${{ steps.version-label.outputs.version }}" --generate-notes
           fi
 
+  # The source gem goes out last, and only once every native gem has been pushed. If it were
+  # published on its own, a single failed platform build would leave a release that forces every
+  # platform to compile from source (needing Rust + libclang). See gjtorikian/selma#159.
   publish:
-    needs: release
+    needs: [release, oxidized_push]
+    if: ${{ always() && needs.release.result == 'success' && (needs.oxidized_push.result == 'success' || (inputs.oxidized == false && needs.oxidized_push.result == 'skipped')) }}
     runs-on: ubuntu-latest
     env:
       LATEST_RUBY_VERSION: "4.0"
@@ -278,3 +282,17 @@ jobs:
             echo "Pushing ${gem}..."
             gem push "${gem}"
           done
+
+  # Make a partial build impossible to miss: nothing reaches RubyGems, so say why and how to recover.
+  oxidized_incomplete:
+    needs: [release, oxidized_build]
+    if: ${{ always() && inputs.oxidized == true && needs.release.result == 'success' && needs.oxidized_build.result != 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report unpublished release
+        run: |
+          msg="v${{ needs.release.outputs.version }} was tagged, but at least one native gem failed to build, so nothing was published to RubyGems. If the failure was transient, use 'Re-run failed jobs' on this run; otherwise fix the build (or drop the platform) and cut a new patch release."
+          echo "::error title=Release not published::${msg}"
+          echo "### :x: Release not published" >> "$GITHUB_STEP_SUMMARY"
+          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
