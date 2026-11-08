@@ -48,6 +48,8 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.gh_token }}
     runs-on: ubuntu-latest
+    outputs:
+      pending_release: ${{ steps.pending.outputs.pending_release }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,8 +94,28 @@ jobs:
           labels: release
           branch: release-please
 
+      # A version bump landed without a tag (e.g. a hand-written "Bump version" PR), so
+      # release from this push. Skip when the merged PR carries the `release` label:
+      # callers that release on labeled PR merges handle that one, and both firing
+      # would race to tag and publish the same version.
+      - name: Check for pending release
+        id: pending
+        if: ${{ steps.release-please.outputs.pending_release == 'true' }}
+        run: |
+          labeled=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq '[.[] | select(.merged_at != null) | .labels[].name] | index("release") != null')
+          if [ "$labeled" = "true" ]; then
+            echo "Merged PR is labeled 'release'; leaving the release to that event."
+            echo "pending_release=false" >> $GITHUB_OUTPUT
+          else
+            echo "pending_release=true" >> $GITHUB_OUTPUT
+          fi
+
+  # Runs on an explicit release input (workflow_dispatch, labeled PR merge), or on the
+  # push that lands an untagged version bump (prepare signals pending_release).
   release:
-    if: ${{ inputs.release }}
+    needs: prepare
+    if: ${{ !cancelled() && (inputs.release || needs.prepare.outputs.pending_release == 'true') }}
     env:
       GITHUB_TOKEN: ${{ secrets.gh_token }}
     runs-on: ubuntu-latest
@@ -115,10 +137,16 @@ jobs:
           VERSION=$(grep VERSION ${{ inputs.version_filepath }} | head -n 1 | cut -d'"' -f2)
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
 
+      # Idempotent so a re-run or manual dispatch can resume a partial release.
       - name: Create tag
         run: |
-          git tag -a v${{ steps.version-label.outputs.version }} -m "Release v${{ steps.version-label.outputs.version }}"
-          git push origin --tags
+          TAG="v${{ steps.version-label.outputs.version }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "Tag $TAG already exists; skipping."
+          else
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
 
       - name: Extract release notes
         id: notes
@@ -129,10 +157,13 @@ jobs:
 
       - name: Publish GitHub release
         run: |
-          if [ -s release-notes.md ]; then
-            gh release create "v${{ steps.version-label.outputs.version }}" --title "v${{ steps.version-label.outputs.version }}" --notes-file release-notes.md
+          TAG="v${{ steps.version-label.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping."
+          elif [ -s release-notes.md ]; then
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
           else
-            gh release create "v${{ steps.version-label.outputs.version }}" --title "v${{ steps.version-label.outputs.version }}" --generate-notes
+            gh release create "$TAG" --title "$TAG" --generate-notes
           fi
 
   # The source gem goes out last, and only once every native gem has been pushed. If it were
@@ -168,7 +199,9 @@ jobs:
 
   oxidized_build:
     needs: release
-    if: ${{ inputs.oxidized == true }}
+    # Explicit condition: a skipped prepare propagates transitively through needs
+    # chains, so the default success() would skip this even though release succeeded.
+    if: ${{ !cancelled() && inputs.oxidized == true && needs.release.result == 'success' }}
     env:
       SUPPORTED_RUBY_VERSIONS: ${{ inputs.supported_ruby_versions }}
       LATEST_RUBY_VERSION: "4.0"
@@ -262,7 +295,7 @@ jobs:
 
   oxidized_push:
     needs: oxidized_build
-    if: ${{ inputs.oxidized == true }}
+    if: ${{ !cancelled() && inputs.oxidized == true && needs.oxidized_build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: rubygems/configure-rubygems-credentials@dc5a8d8553e6ee01fc26761a49e99e733d17954a # v2.1.0
