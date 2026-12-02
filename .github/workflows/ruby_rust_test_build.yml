@@ -17,6 +17,14 @@ on:
         required: false
         default: "3.2,3.3,3.4,4.0"
         type: string
+      load_test_script:
+        description: >-
+          Ruby code to run after installing each native gem on a real runner for its
+          platform. Defaults to requiring the gem by its name, which is enough to catch
+          extensions that build fine but fail to load.
+        required: false
+        default: ""
+        type: string
 
 env:
   CACHE_KEY_PREFIX: "cruby-v1"
@@ -74,7 +82,86 @@ jobs:
         run: ls -R
         working-directory: pkg/
 
+      # Inspects the gem's file list and gemspec only; it never loads the extension.
       - uses: oxidize-rb/actions/test-gem-build@ec90b4aa48795518d79be3f5cc478d1d7ccd02a8 # v1.5.0
         with:
           platform: ${{ matrix.platform }}
           ruby-versions: "${{ env.SUPPORTED_RUBY_VERSIONS }}"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gem-${{ matrix.platform }}
+          path: ${{ steps.cross-gem.outputs.gem-path }}
+          if-no-files-found: error
+
+  ruby-versions:
+    name: List Ruby versions
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.list.outputs.versions }}
+    steps:
+      - id: list
+        env:
+          SUPPORTED_RUBY_VERSIONS: ${{ inputs.supported_ruby_versions }}
+        run: |
+          versions="$(jq --raw-input --compact-output 'split(",") | map(gsub(" "; "")) | map(select(length > 0))' <<< "$SUPPORTED_RUBY_VERSIONS")"
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
+  # A cross-compiled extension can link cleanly and still fail at `require` time, for
+  # example when the toolchain binds an import to a DLL that does not export it
+  # (gjtorikian/commonmarker#513). Install every gem on a real runner for its platform
+  # and load it under each supported Ruby. Only platforms with hosted runners are
+  # covered here; the arm-linux and musl gems are still only inspected above.
+  cruby-load:
+    name: Load native gem
+    needs: [cruby-package, ruby-versions]
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ${{ fromJSON(needs.ruby-versions.outputs.versions) }}
+        platform:
+          - x86_64-linux
+          - aarch64-linux
+          - x86_64-darwin
+          - arm64-darwin
+          - x64-mingw-ucrt
+        include:
+          - platform: x86_64-linux
+            os: ubuntu-latest
+          - platform: aarch64-linux
+            os: ubuntu-24.04-arm
+          - platform: x86_64-darwin
+            os: macos-15-intel
+          - platform: arm64-darwin
+            os: macos-latest
+          - platform: x64-mingw-ucrt
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: ruby/setup-ruby@984c0c890880bbf811283d6f09c4607c62d210a4 # v1.323.0
+        with:
+          ruby-version: "${{ matrix.ruby }}"
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: gem-${{ matrix.platform }}
+          path: pkg
+
+      - name: Install the native gem
+        shell: bash
+        run: |
+          ruby --version
+          gem install --no-document pkg/*.gem
+
+      - name: Load the native gem
+        shell: bash
+        env:
+          LOAD_TEST_SCRIPT: ${{ inputs.load_test_script }}
+        run: |
+          gem_name="$(ruby -e 'require "rubygems/package"; puts Gem::Package.new(Dir["pkg/*.gem"].first).spec.name')"
+          if [ -z "$LOAD_TEST_SCRIPT" ]; then
+            LOAD_TEST_SCRIPT="require \"$gem_name\""
+          fi
+          printf '%s\n' "$LOAD_TEST_SCRIPT" > load_test.rb
+          echo "Running: $LOAD_TEST_SCRIPT"
+          ruby load_test.rb
