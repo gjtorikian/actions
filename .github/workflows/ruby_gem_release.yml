@@ -193,8 +193,23 @@ jobs:
       - name: Publish to RubyGems
         run: |
           bundle exec rake package
+          # Same idempotent, retrying push as oxidized_push: see the comment there.
+          push_gem() {
+            local out
+            for attempt in 1 2 3; do
+              if out=$(gem push "$1" --host https://rubygems.org 2>&1); then
+                echo "$out"; return 0
+              fi
+              echo "$out"
+              if grep -q "Repushing of gem versions is not allowed" <<<"$out"; then
+                echo "$1 is already on RubyGems; skipping."; return 0
+              fi
+              [ "$attempt" -lt 3 ] && { echo "Push failed (attempt $attempt); retrying..."; sleep $((attempt * 15)); }
+            done
+            return 1
+          }
           for gem in pkg/${{ inputs.gem_name }}-${{ needs.release.outputs.version }}.gem ; do
-            gem push "$gem" --host https://rubygems.org
+            push_gem "$gem"
           done
 
   oxidized_build:
@@ -311,9 +326,27 @@ jobs:
 
       - name: Publish to RubyGems
         run: |
+          # RubyGems can accept a push yet answer with an error page (e.g. a 503), and
+          # a gem version can never be pushed twice. So retry failures, and treat
+          # "already pushed" as success, which also lets "Re-run failed jobs" resume
+          # a half-published release instead of failing on the first gem.
+          push_gem() {
+            local out
+            for attempt in 1 2 3; do
+              if out=$(gem push "$1" --host https://rubygems.org 2>&1); then
+                echo "$out"; return 0
+              fi
+              echo "$out"
+              if grep -q "Repushing of gem versions is not allowed" <<<"$out"; then
+                echo "$1 is already on RubyGems; skipping."; return 0
+              fi
+              [ "$attempt" -lt 3 ] && { echo "Push failed (attempt $attempt); retrying..."; sleep $((attempt * 15)); }
+            done
+            return 1
+          }
           for gem in gems/*.gem; do
             echo "Pushing ${gem}..."
-            gem push "${gem}"
+            push_gem "${gem}"
           done
 
   # Make a partial build impossible to miss: nothing reaches RubyGems, so say why and how to recover.
