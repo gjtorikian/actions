@@ -54,7 +54,7 @@ jobs:
       - name: Create Hephaestus Pull Request
         id: hephaestus-pr
         if: ${{ github.event.inputs.action == 'hephaestus' }}
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           add-paths: "Gemfile.lock"
           commit-message: "Update Hephaestus to v${{ env.HEPHAESTUS_VERSION }}"
@@ -84,7 +84,7 @@ jobs:
       - name: Create Ruby Pull Request
         id: ruby-pr
         if: ${{ github.event.inputs.action == 'ruby' }}
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           commit-message: "Update Ruby to v${{ github.event.inputs.value }}"
           title: "Update Ruby to v${{ github.event.inputs.value }}"
