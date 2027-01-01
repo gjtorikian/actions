@@ -177,7 +177,7 @@ jobs:
       LATEST_RUBY_VERSION: "4.0"
 
     steps:
-      - uses: rubygems/configure-rubygems-credentials@dc5a8d8553e6ee01fc26761a49e99e733d17954a # v2.1.0
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
         with:
           role-to-assume: ${{ inputs.oidc_role_to_assume }}
 
@@ -313,7 +313,7 @@ jobs:
     if: ${{ !cancelled() && inputs.oxidized == true && needs.oxidized_build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: rubygems/configure-rubygems-credentials@dc5a8d8553e6ee01fc26761a49e99e733d17954a # v2.1.0
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
         with:
           role-to-assume: ${{ inputs.oidc_role_to_assume }}
 
